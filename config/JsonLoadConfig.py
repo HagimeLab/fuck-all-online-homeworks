@@ -12,22 +12,40 @@ def get_project_root() -> Path:
             return root
     return p.parents[1]
 
+# 最近一次加载 config.json 失败的原因（JSON 格式错误会带行列号）；读取成功或文件不存在时为 None
+CONFIG_ERROR = None
+
 # 加载完整配置 JSON
 def load_config() -> Dict[str, Any]:
+    global CONFIG_ERROR
     root = get_project_root()
     cfg_path = root / "config.json"
+    CONFIG_ERROR = None
     try:
         with cfg_path.open("r", encoding="utf-8") as f:
-            return json.load(f)
-    except Exception:
+            data = json.load(f)
+    except FileNotFoundError:
         return {}
+    except json.JSONDecodeError as e:
+        CONFIG_ERROR = f"config.json 格式有错（第 {e.lineno} 行第 {e.colno} 列附近：{e.msg}），请修正 JSON 写法后再运行"
+        return {}
+    except Exception as e:
+        CONFIG_ERROR = f"config.json 读取失败（{cfg_path}）：{e}"
+        return {}
+    if not isinstance(data, dict):
+        CONFIG_ERROR = "config.json 格式有错：顶层必须是一个 JSON 对象（{ ... }）"
+        return {}
+    return data
 
 # 读取项目配置 JSON
 cfg = load_config()
 
 # 读取 llm.deepseek 配置
 def get_llm_deepseek_config() -> Dict[str, Any]:
-    d = cfg.get("llm", {}).get("deepseek", {})
+    # 配置文件本身读坏时，别把原因吞掉再报「没填密钥」；已用环境变量提供密钥时照常放行
+    if CONFIG_ERROR and not os.getenv("DEEPSEEK_API_KEY"):
+        raise RuntimeError(CONFIG_ERROR)
+    d = (cfg.get("llm") or {}).get("deepseek") or {}
     api_key = os.getenv("DEEPSEEK_API_KEY") or (d.get("api_key") or "").strip()
     return {
         "api_key": api_key,
